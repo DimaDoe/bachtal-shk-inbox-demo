@@ -1,0 +1,275 @@
+{
+  "name": "Bachtal SHK – Eingang und Einordnung",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Bachtal SHK, Etappe 3\n\n- Drei Kanäle: Webformular (`formular`), nachgestellte Mail (`mail`), simuliertes Telefon-Protokoll (`telefon`).\n- Telefon ist **simuliert**, kein echter Voice-Agent. Beim Kanal telefon wird das Feld `protokoll` als Text genommen.\n- Mail ist eingefügter Text. Kein IMAP-Konto.\n- Standard in dieser Datei ist die **Attrappe**. Hier ist kein Live-Modell und kein Schlüssel verdrahtet.\n- Schreiben nur per HTTP POST an `http://localhost:3000/api/ingest`.\n- Header: `Authorization: Bearer YOUR_INGEST_API_SECRET`. Den Platzhalter lokal ersetzen, nicht ins Repository.\n- Kein Datenbank-Hauptschlüssel und kein Dienst-Schlüssel für die Datenbank in diesem Workflow.\n- `company_id` nicht mitschicken. Die API setzt die Demo-Firma selbst.\n- Die App ordnet beim Speichern erneut ein. Liegt auf dem Server ein gültiger Schlüssel, nutzt sie das Live-Modell. Ohne Schlüssel, in den Tests und offline bleibt die Attrappe. Es wird keine E-Mail versendet.\n- Dieser Workflow wird nicht in eine n8n-Cloud importiert.",
+        "height": 620,
+        "width": 420,
+        "color": 5
+      },
+      "id": "b1e0a001-0000-4000-8000-000000000001",
+      "name": "Hinweis simuliertes Telefon und Ingest",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -420,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "anfrage",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "b1e0a001-0000-4000-8000-000000000002",
+      "name": "Webhook Anfrage",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        280
+      ],
+      "webhookId": "b1e0a001-0000-4000-8000-000000000010"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json;\nconst src = (raw.body && typeof raw.body === \"object\" && !Array.isArray(raw.body)) ? raw.body : raw;\nconst str = (v) => (v === undefined || v === null ? \"\" : String(v).trim());\nconst kanalRoh = str(src.kanal || src.origin || src.herkunft).toLowerCase();\nlet kanal = \"formular\";\nif (kanalRoh === \"mail\" || kanalRoh === \"email\" || kanalRoh === \"e-mail\") kanal = \"mail\";\nelse if (kanalRoh === \"telefon\" || kanalRoh === \"phone\" || kanalRoh === \"telefonprotokoll\") kanal = \"telefon\";\nelse if (kanalRoh === \"formular\" || kanalRoh === \"web\" || kanalRoh === \"webformular\" || kanalRoh === \"\") kanal = \"formular\";\nelse kanal = kanalRoh;\nconst protokoll = str(src.protokoll);\nconst nachrichtRoh = str(src.nachricht || src.raw_text || src.text);\nconst nachricht = kanal === \"telefon\" && protokoll ? protokoll : nachrichtRoh;\nconst name = str(src.name || src.customer_name);\nconst email = str(src.email || src.customer_email);\nconst telefon = str(src.telefon || src.customer_phone || src.phone);\nconst betreff = str(src.betreff || src.subject);\nconst anfrage_leer = !nachricht || !(email || telefon) || !name;\nreturn [{ json: { kanal, name, email, telefon, betreff, nachricht, anfrage_leer, quelle: \"attrappe\" } }];"
+      },
+      "id": "b1e0a001-0000-4000-8000-000000000003",
+      "name": "Normalisieren",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "id": "b1e0a001-0000-4000-8000-000000000011",
+                    "leftValue": "={{ $json.anfrage_leer }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Leer"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Weiter"
+        }
+      },
+      "id": "b1e0a001-0000-4000-8000-000000000004",
+      "name": "Anfrage leer?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.5,
+      "position": [
+        480,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: false, fehler: 'Die Anfrage ist leer oder unvollständig. Es wurde nichts angelegt.' } }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "b1e0a001-0000-4000-8000-000000000005",
+      "name": "Webhook leer",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        720,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "function fold(s) {\n  return String(s || \"\").toLowerCase().replace(/ä/g, \"ae\").replace(/ö/g, \"oe\").replace(/ü/g, \"ue\").replace(/ß/g, \"ss\");\n}\nconst item = $input.first().json;\nconst text = fold(item.betreff + \"\\n\" + item.nachricht);\nlet kategorie = \"\";\nlet dringlichkeit = \"\";\nif (/notdienst|ausgefallen|kein warmes wasser|kein warmwasser|rohrbruch|gasgeruch|stoerung/.test(text)) {\n  kategorie = \"notdienst\";\n  dringlichkeit = \"hoch\";\n} else if (/reklamation|beschwerde|termin verschieb/.test(text)) {\n  kategorie = \"reklamation\";\n  dringlichkeit = \"mittel\";\n} else if (/bafa|foerder/.test(text)) {\n  kategorie = \"bafa\";\n  dringlichkeit = \"niedrig\";\n} else if (/waermepumpe|heizungstausch|tauschen|austauschen/.test(text)) {\n  kategorie = \"heizungstausch\";\n  dringlichkeit = \"mittel\";\n} else if (/wartung|inspektion/.test(text)) {\n  kategorie = \"wartung\";\n  dringlichkeit = \"niedrig\";\n}\nreturn [{ json: { ...item, kategorie, dringlichkeit, quelle: \"attrappe\", modell: \"attrappe\" } }];"
+      },
+      "id": "b1e0a001-0000-4000-8000-000000000006",
+      "name": "KI-Attrappe Einordnung",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst name = String(item.name || \"\").trim();\nconst anrede = name ? \"Guten Tag \" + name + \",\" : \"Guten Tag,\";\nconst text = [\n  anrede,\n  \"\",\n  \"wir haben Ihre Anfrage aufgenommen. Dies ist ein Entwurf und wurde nicht versendet.\",\n  \"Einordnung per Attrappe, kein Live-Modell.\",\n].join(\"\\n\");\nconst kurz = String(item.nachricht || \"\").replace(/\\s+/g, \" \").trim().slice(0, 160);\nreturn [{ json: { ...item, zusammenfassung: (item.kategorie || \"offen\") + \": \" + kurz, entwurf: text } }];"
+      },
+      "id": "b1e0a001-0000-4000-8000-000000000007",
+      "name": "Antwort-Entwurf",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:3000/api/ingest",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_INGEST_API_SECRET"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ { origin: $json.kanal, customer_name: $json.name, customer_email: $json.email, customer_phone: $json.telefon, subject: $json.betreff, raw_text: $json.nachricht } }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "b1e0a001-0000-4000-8000-000000000008",
+      "name": "In Inbox schreiben",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "b1e0a001-0000-4000-8000-000000000009",
+      "name": "Webhook antworten",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1440,
+        160
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook Anfrage": {
+      "main": [
+        [
+          {
+            "node": "Normalisieren",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalisieren": {
+      "main": [
+        [
+          {
+            "node": "Anfrage leer?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anfrage leer?": {
+      "main": [
+        [
+          {
+            "node": "Webhook leer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "KI-Attrappe Einordnung",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "KI-Attrappe Einordnung": {
+      "main": [
+        [
+          {
+            "node": "Antwort-Entwurf",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Antwort-Entwurf": {
+      "main": [
+        [
+          {
+            "node": "In Inbox schreiben",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "In Inbox schreiben": {
+      "main": [
+        [
+          {
+            "node": "Webhook antworten",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
